@@ -14,6 +14,7 @@ class _Intake:
     """A binding is not an attach, source read, sensor challenge, or release."""
     def __init__(self, subject, claim, deadline):
         self._subject, self._deadline = subject, deadline
+        self._installed_inventory = None
         self._observer = o = source.PiSourceObserver(source._SEAL)
         o._state = "STATIC_BOUND"
         # Borrow these from the original custody scope. Nothing here may reopen a PID
@@ -47,6 +48,18 @@ class _Intake:
             self.observer._state = "STATIC_REFUSED"
             raise
         return deepcopy(self._record)
+
+    def prepare_installed_inventory(self, payload_raw):
+        """Join the installed package to this claim while still stopped; never mark it consumed."""
+        from .pi_core_task_installed_inventory import prepare
+        self.receipt()
+        _need(self._installed_inventory is None, "fixed-task inventory already prepared")
+        try:
+            self._installed_inventory = prepare(self, payload_raw)
+        except BaseException:
+            self.observer._state = "STATIC_REFUSED"
+            raise
+        return self._installed_inventory
 
     def require_active(self, candidate):
         o = self.observer

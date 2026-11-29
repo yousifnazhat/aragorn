@@ -1,5 +1,5 @@
 """One observation on the original fixed worker. Never send a task or accept a caller PID."""
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 import json
 import os
 from pathlib import Path
@@ -17,6 +17,9 @@ from .pi_core_state_admission import _need, _same
 from .pi_core_task_tracer_lifetime import _StaticSession
 
 
+REFUSAL_LIMIT = 128 << 10
+
+
 class _CaptureSession(_StaticSession, node._NodeSession):
     """Reuse the existing Linux reader, not its transient launch authority or command queue."""
     def __init__(self, life, held):
@@ -31,6 +34,59 @@ class _CaptureSession(_StaticSession, node._NodeSession):
         self.epoch, self.internal_fds, self.stdio = 0, {}, {}
         self._created_pair = None
         self.gate_release_seen = False
+        self._refused_stop = None
+
+    def _handle(self, event, deadline):
+        try:
+            return super()._handle(event,deadline)
+        except BaseException:
+            # Keep the innermost failed stop, rather than guessing from the latest wait.
+            if self._refused_stop is None:
+                self._refused_stop = event
+            raise
+
+    def _refusal_raw(self, original, error):
+        events = self.observer._events
+        _need(len(events)<=source.MAX_EVENTS,"unbounded refusal trace")
+        failed = self._refused_stop
+        if failed is not None:
+            seq = failed["seq"]
+            _need(0<seq<=len(events) and events[seq-1] is failed and failed["kind"]=="STOP",
+                  "failed stop not in original reader")
+        stops = [r for r in events if r["kind"]=="STOP"]
+        keep = {r["seq"] for r in stops[-16:]}
+        if failed is not None:
+            keep.add(failed["seq"])
+        link = getattr(self._held._exec_handler,"proof",None)
+        # Preserve the original wait and interpretation even after they leave the tail.
+        keep.update(r["seq"] for r in events if r["kind"]=="EXEC" or r["kind"]=="STOP" and r["event"]==4)
+        rows = [r for r in events if r["seq"] in keep]
+        raw = canonical_json(dict(schema="aragorn/static-task-capture-refusal/v1",status="REFUSED_INCOMPLETE",
+            binding=original,reason=str(error)[:256],error_type=type(error).__name__,consumed_exec=link,
+            failed_stop_seq=failed["seq"] if failed is not None else None,events=rows,
+            total_events=len(events),total_stops=len(stops),selection="exec-and-failed-stop-plus-last-16-stops"))
+        _need(len(raw)<=REFUSAL_LIMIT,"refusal sidecar byte bound exceeded")
+        return raw
+
+    @contextmanager
+    def retaining_refusals(self, kernel, original, sink):
+        try:
+            yield
+        except BaseException as error:
+            # No successful snapshot, additional wait or resume. Preserve the acquisition error
+            # even if storage or the separate, mandatory attempt to retire the original fails.
+            try:
+                if sink is not None:
+                    sink(self._refusal_raw(original,error))
+            except BaseException as secondary:
+                error.add_note("refusal retention failed: "+type(secondary).__name__+": "+str(secondary)[:128])
+            try:
+                self.retire_original(kernel)
+            except BaseException as secondary:
+                error.add_note("worker retirement failed: "+type(secondary).__name__+": "+str(secondary)[:128])
+            raise
+        else:
+            self.retire_original(kernel)
 
     def _tid_identity(self, tid):
         # Only members of the originally held worker may supply events; never inspect a caller PID.
@@ -183,7 +239,7 @@ class _CaptureSession(_StaticSession, node._NodeSession):
             self._close_duplicate(self.observer._fds[-1])
 
 
-def capture_static_entry(held, *, payload_raw):
+def capture_static_entry(held, *, payload_raw, retain_refusal=None):
     """Return raw evidence and the independently nominated replay inputs, never an acceptance verdict."""
     from .pi_core_task_readonly_owner import _ReadOnlyOwner
     _need(type(held) is _ReadOnlyOwner,"observation-only owner required")
@@ -202,7 +258,7 @@ def capture_static_entry(held, *, payload_raw):
         held._custody()
         s._budget()
         kernel.ptrace(source._SEIZE,s.owned.pid,0,source.OPTIONS)
-        try:
+        with s.retaining_refusals(kernel,original,retain_refusal):
             s.arm_final(kernel)
             while not s._complete():
                 s._budget()
@@ -225,5 +281,3 @@ def capture_static_entry(held, *, payload_raw):
                 source_inventory_raw=installed.source_inventory_raw,loader_inventory_raw=installed.loader_inventory_raw,
                 expected_root_peer=[os.getpid(),0,0],expected_root_endpoints=[sock.getsockname() for sock in held.listeners.values()],
                 expected_challenge=challenge,boundary_boottime_ns=boundary))
-        finally:
-            s.retire_original(kernel)

@@ -187,7 +187,7 @@ def run(pin):
     from aragorn import pi_core_task_owner_roles as roles, pi_core_task_gate_stop_reader as gate_reader
     from aragorn import pi_core_task_guest_binding as gb, pi_core_task_group_launch_profile as profile
     from aragorn import pi_core_task_readonly_owner as owner, pi_core_task_guest_channels as channels
-    from aragorn.pi_core_task_static_capture import capture_static_entry
+    from aragorn.pi_core_task_static_capture import capture_static_entry, REFUSAL_LIMIT
     from aragorn.pi_core_task_installed_inventory import _source_plan, PAYLOAD_SHA256
     from aragorn.pi_core_coordinator_entry import _Inputs
     from aragorn.cas import CAS
@@ -220,6 +220,17 @@ def run(pin):
         need(grant["boot_id"]==boot,"different nominated boot")
         OUT.mkdir(mode=0o700)
         save("start-claim.json",canonical_json({"release_digest":pin,"boot_id":boot,"observation_id":grant["observation_id"]}))
+        def save_refusal(data):
+            # Diagnostic evidence only. Never place this document in the success replay manifest.
+            name = "capture-refusal.json"
+            need(type(data) is bytes and 0<len(data)<=REFUSAL_LIMIT,"unbounded refusal sidecar")
+            save(name,data)
+            with os.fdopen(os.open(OUT/name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK),"rb") as f:
+                st = os.fstat(f.fileno())
+                need(stat.S_ISREG(st.st_mode) and stat.S_IMODE(st.st_mode)==0o600 and
+                     st.st_uid==st.st_gid==0 and st.st_nlink==1 and st.st_size==len(data) and
+                     f.read(len(data)+1)==data,"refusal sidecar private readback failed")
+            emit(refusal_sidecar=name,bytes=len(data),digest="sha256:"+sha256(data).hexdigest())
         casdir = OUT/"cas"
         casdir.mkdir(mode=0o700)
         cas = CAS(casdir)
@@ -259,7 +270,7 @@ def run(pin):
                         errors.append(unit+": "+str(exc))
                 need(not errors,"; ".join(errors))
                 with owner.hold_readonly_owner(inputs=inputs,release_pin=pin,publish=publish) as held:
-                    result = capture_static_entry(held,payload_raw=raw)
+                    result = capture_static_entry(held,payload_raw=raw,retain_refusal=save_refusal)
             finally:
                 cleanup(owned,boot)
     isolated()
@@ -286,5 +297,6 @@ if __name__=="__main__":
         need(len(sys.argv)==2 and re.fullmatch(r"sha256:[0-9a-f]{64}",sys.argv[1]),"single protected release pin required")
         run(sys.argv[1])
     except Exception as exc:
-        emit(refused=type(exc).__name__,reason=str(exc)[:512])
+        emit(refused=type(exc).__name__,reason=str(exc)[:512],
+             **({"diagnostics":[n[:256] for n in exc.__notes__[:2]]} if getattr(exc,"__notes__",None) else {}))
         raise SystemExit(1)

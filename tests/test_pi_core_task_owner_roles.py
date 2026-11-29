@@ -106,7 +106,7 @@ class OwnerRolesTests(TestCase):
         boot = "11111111-1111-4111-8111-111111111111"
         clock = dict(clock_id="CLOCK_BOOTTIME",boot_id=boot,time_namespace_inode=21)
         n = dict(clock=clock,manager_peer=[501,0,0],pi_peer=[502,1250,1250],service_peer=[503,1350,1350],
-                 service_invocation_id="1"*32)
+                 service_invocation_id="1"*32,service_code=code)
         ids = {roles.WORKER:(502,"2"*32), binding._TASK:(503,"1"*32)}
         exe = {502:str(roles.sources.GATE_PATH),503:binding._PYTHON}
         argv = {502:roles._GATE_ARGV,503:binding._ARGV}

@@ -44,6 +44,10 @@ class _StaticWorker:
         return self._record["worker"] | {"cgroup":"/system.slice/" + roles.WORKER}
 
     @property
+    def pid(self):
+        return self._record["worker"]["pid"]
+
+    @property
     def clock(self):
         return dict(self._record["clock"])
 

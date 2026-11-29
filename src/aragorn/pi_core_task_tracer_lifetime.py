@@ -89,12 +89,20 @@ class StaticTracerLifetime:
 
     def bind(self):
         """The nominated tracer thread accepts the still-untraced claimed worker."""
+        return self._bind()
+
+    def _bind(self, readonly_owner=None):
         with self._step("RESERVED","BOUND"):
             o = self._observer
             _need(o._state=="STATIC_BOUND" and not o._attached and not o._executed and o._kernel is None
                   and o._node_session is None,"original unarmed source observer required")
             self._subject.guard(phase="stopped",deadline=self._deadline)
-            s = self._session = _StaticSession(self)
+            if readonly_owner is None:
+                s = _StaticSession(self)
+            else:
+                from .pi_core_task_static_capture import _CaptureSession
+                s = _CaptureSession(self, readonly_owner)
+            self._session = s
             self._tracer = s.thread
             o._node_session,o._thread = s,self._tracer.native_id
             return s

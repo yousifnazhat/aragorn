@@ -35,3 +35,31 @@ checks passed). An initial invocation with Apple's Python 3.9 failed on
 unsupported slotted dataclasses; those fingerprints were retained, not retried.
 No host shares, default network route during observation, cloud, provider,
 task dispatch, quickstart or Phase 3 acceptance run.
+
+## Where startup stops after the group fix
+
+Diagnostic successor `301063a` retains bounded original refusal evidence
+before retirement; its focused source-capture stage passed 19 checks. It
+does not change syscall admission or deadlines. On a separate disposable
+boot (`e388ae66-5c29-402d-8b43-1a4254f720db`) the two new roles again
+satisfied the credential guard. Worker PID 2241, start ticks 19290, invocation
+`961d022213ae45ef9dd53533ad893778`, reached the pinned Node executable
+(`b4855de8c4781130b722ceaec9718fed77cca3eed2e5cfc5455e267c0b9ee3b0`).
+After shutdown, a separate Mac reader matched the first stop, original exec
+stop (event 10; recorded exec at 11), and refused syscall-entry event 499 to
+that generation, including the digest of the original exec stop.
+
+The guest ARM64 headers identify syscall 90 as **capget**. Its entry was
+stopped, with no return value or evidence of the requested target. The
+current reader and independent replay both reject the operation. A general
+allow-list change could also incorrectly count it as ordinary challenge
+progress. The next decision is a versioned self-only query contract, not
+a rerun: prove its actual subject and data, reject foreign and ambiguous
+targets, and do not let it substitute for source consumption or health.
+Neither run verified the entrypoint read or a fresh challenge.
+
+The second run had no task release or restart. Both original units had zero
+PIDs and no cgroups, the socket directories were removed, and the guest was
+stopped and deleted after the private archive matched on guest and Mac.
+SHA-256: refusal sidecar `f7e794975a70f8520a8a23891b0856c4e4f9623441a310329fc407bb6a798a5a`;
+archive `733a0d1590c8ee0a8d69e47629c12f3eb058b1a418635b65bfce2caf167eca4e`.

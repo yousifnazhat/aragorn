@@ -24,6 +24,11 @@ class _Intake:
         entry = source.ENTRY_PATH
         files = {p:dict(digest=roles._WORKER_PINS[p][0],identity=source._file_identity(os.fstat(fd)))
                  for p,fd in subject.files.items()}
+        overlay = subject.record.get("launch_profile_digest")
+        if overlay is not None:
+            from . import pi_core_task_group_launch_profile as groups
+            _same(overlay,groups.PROFILE_DIGEST,"different held launch profile")
+            files[roles.WORKER_UNIT]["digest"] = groups.WORKER_UNIT_DIGEST
         o._source_fds[entry] = subject.files[entry]
         o._sources = [dict(path=entry,**deepcopy(files[entry]),readonly_view=True)]
         o._ranges[entry] = []
@@ -35,6 +40,8 @@ class _Intake:
             ticket_digest=claim["ticket_digest"],worker=deepcopy(o._worker),clock=deepcopy(o._clock),files=files,
             gate_argv_hex=roles._GATE_ARGV.hex(), node_argv_hex=roles._NODE_ARGV.hex(),
             observation="STOPPED_BINDING_ONLY")
+        if overlay is not None:
+            self._record.update(schema="aragorn/static-task-source-binding/v2",launch_profile_digest=overlay)
 
     @property
     def observer(self):

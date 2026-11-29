@@ -13,11 +13,18 @@ _PINS = {_UNIT_PATH:"sha256:136338c6b771a8081a26fb5098a3551ae73b6537bf29971d75be
          NODE_ARGV[0]:"sha256:"+NODE_SHA256,
          ENTRY_PATH:"sha256:062508c46c4dcfa5bf5663ce3681b5347715af79e0db1c9414d5e5cf40f1afcb"}
 
+# Independent pins from the reviewed group-launch overlay; a v1 record cannot stand for v2.
+_GROUP_LAUNCH = "sha256:f27db89e0a93ffdbd8eccd70028a36571974f5a0615be2a6c07446a683ec5ac3"
+_GROUP_WORKER_UNIT = "sha256:489bd124087947a192e01cc2ee2eb4bda55ce786d99cac35de7d45638f75a66c"
 
-def _original(cas, pin, schema, fields):
+def _pinned_sidecar(cas, pin):
     raw = cas.read(_pin(pin), max_bytes=64<<10)
     _require(_digest(raw)==pin,"STATIC_REPLAY_SIDECAR_PIN")
-    doc = _fields(_document(raw), {"schema",*fields.split()})
+    return _document(raw)
+
+
+def _original(cas, pin, schema, fields):
+    doc = _fields(_pinned_sidecar(cas,pin), {"schema",*fields.split()})
     _require(doc["schema"]==schema,"STATIC_REPLAY_SIDECAR_SCHEMA")
     return doc
 
@@ -25,8 +32,16 @@ def _original(cas, pin, schema, fields):
 def verify_task_entry_read(raw, *, binding_digest, authorization_digest, exec_digest, transition_digest, **replay_inputs):
     """Caller nominates the original CAS pins independently of the candidate trace."""
     cas = replay_inputs["evidence_cas"]
-    b = _original(cas,binding_digest,"aragorn/static-task-source-binding/v1",
-                  "observation claim_digest ticket_digest worker clock files gate_argv_hex node_argv_hex")
+    b = _pinned_sidecar(cas,binding_digest)
+    fields = {"schema","observation","claim_digest","ticket_digest","worker","clock","files","gate_argv_hex","node_argv_hex"}
+    package_pins = _PINS
+    if b.get("schema") == "aragorn/static-task-source-binding/v2":
+        _fields(b,fields | {"launch_profile_digest"})
+        _require(b["launch_profile_digest"] == _GROUP_LAUNCH,"STATIC_REPLAY_LAUNCH_PROFILE")
+        package_pins = {**_PINS,_UNIT_PATH:_GROUP_WORKER_UNIT}
+    else:
+        _fields(b,fields)
+        _require(b["schema"]=="aragorn/static-task-source-binding/v1","STATIC_REPLAY_SIDECAR_SCHEMA")
     worker,clock,files = b["worker"],b["clock"],b["files"]
     _same(worker,replay_inputs["expected_worker"],"STATIC_REPLAY_WORKER")
     _same(clock,replay_inputs["expected_clock"],"STATIC_REPLAY_CLOCK")
@@ -34,8 +49,8 @@ def verify_task_entry_read(raw, *, binding_digest, authorization_digest, exec_di
     _require(b["observation"]=="STOPPED_BINDING_ONLY" and worker["unit"]==_UNIT
              and worker["cgroup"]=="/system.slice/"+_UNIT and b["node_argv_hex"]==argv.hex()
              and b["gate_argv_hex"]==(GATE_PATH.encode()+b"\0"+argv).hex(),"STATIC_REPLAY_WORKER_BINDING")
-    _fields(files,set(_PINS))
-    for path,pin in _PINS.items():
+    _fields(files,set(package_pins))
+    for path,pin in package_pins.items():
         item = _fields(files[path],{"digest","identity"})
         _require(item["digest"]==pin,"STATIC_REPLAY_PACKAGE_DIGEST")
         _identity(item["identity"])

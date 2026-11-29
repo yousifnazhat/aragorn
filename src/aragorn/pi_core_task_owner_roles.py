@@ -85,6 +85,39 @@ def _same_file(fd, other):
     return os.path.samestat(os.fstat(fd), os.fstat(other))
 
 
+def group_service_code():
+    """Release-side identity of the empty-groups successor; never learned from the guest."""
+    from .pi_core_task_group_launch_profile import SERVICE_UNIT_DIGEST
+    return {**SERVICE_CODE, "unit_digest": SERVICE_UNIT_DIGEST}
+
+
+def _group_successor(service_code):
+    if service_code == dict(SERVICE_CODE):
+        return False
+    _same(service_code,group_service_code(),"nominated task service is not a released package")
+    return True
+
+
+def _hold_group_launch(stack, worker, service, deadline):
+    """Pin installed helper objects, not a claim that they executed or changed credentials."""
+    from .pi_core_task_group_launch_profile import HELPERS
+    handles = []
+    for (pid, (installed, visible, pin)) in zip((worker,service),HELPERS,strict=True):
+        manager_file = _view(stack,1,installed)
+        role_file = _view(stack,pid,visible)
+        digest, initial = sources._hash(role_file,deadline,64<<10)
+        _need(_same_file(manager_file,role_file) and digest == pin and
+              os.fstat(role_file).st_mode & 0o7777 == 0o555,"fixed task group launcher changed")
+        handles.append((pid,installed,visible,role_file,initial))
+
+    def guard(opened):
+        for pid,installed,visible,original,initial in handles:
+            _need(_same_file(original,_view(opened,1,installed)) and
+                  _same_file(original,_view(opened,pid,visible)) and
+                  sources._protected_file(original,64<<10)==initial,"lost held fixed task group launcher")
+    return guard
+
+
 def _executable(stack, pfd, mount, candidates, deadline):
     validate_deadline(deadline)
     exe = kernel._magic(stack,pfd,"exe",os.O_RDONLY,mount)
@@ -97,6 +130,7 @@ def _executable(stack, pfd, mount, candidates, deadline):
 
 @contextmanager
 def _observe_held(ticket, n, worker_id, deadline):
+    group_successor = _group_successor(n["service_code"])
     kernel._platform()
     with ExitStack() as held:
         root, mount = kernel._proc(held)
@@ -111,18 +145,24 @@ def _observe_held(ticket, n, worker_id, deadline):
             _, pfds[name] = kernel._role(held, root, peer[0], mount)
         _, own_proc = kernel._role(held,root,n["manager_peer"][0],mount)
         worker, service = peers["worker"][0], peers["service"][0]
+        worker_pins, service_code = _WORKER_PINS, SERVICE_CODE
+        if group_successor:
+            from . import pi_core_task_group_launch_profile as groups
+            worker_pins = {**_WORKER_PINS, WORKER_UNIT:(groups.WORKER_UNIT_DIGEST,_WORKER_PINS[WORKER_UNIT][1])}
+            service_code = group_service_code()
+            launch_guard = _hold_group_launch(held,worker,service,deadline)
         # Hash each immutable worker input once; keep the underlying FDs alive
         # across the claim. The worker is chrooted: systemd reads its fragment
         # from PID 1's view, not from the worker's root.
         paths, metadata = {}, {}
-        for path,(pin,bound) in _WORKER_PINS.items():
+        for path,(pin,bound) in worker_pins.items():
             fd = paths[path] = _view(held, 1 if path == WORKER_UNIT else worker, path)
             digest, metadata[path] = sources._hash(fd,deadline,bound)
             _need(digest == pin, "substituted fixed-task worker package")
         service_exe = _view(held,service,binding._PYTHON)
         with ExitStack() as tmp:
             same_code = binding._service_code(tmp, service, pfds["service"], mount, deadline)
-            _same(same_code, dict(SERVICE_CODE), "installed role service does not match the release")
+            _same(same_code, dict(service_code), "installed role service does not match the release")
             _need(_same_file(service_exe,kernel._magic(tmp,pfds["service"],"exe",os.O_RDONLY,mount)),
                   "service interpreter replaced during readback")
 
@@ -136,6 +176,9 @@ def _observe_held(ticket, n, worker_id, deadline):
                       "different guest boot or time namespace")
                 result = dict(schema="aragorn/pi-core-task-owner-roles/v1", ticket_digest=canonical_digest(ticket),
                               environment_digest=canonical_digest(n), clock=deepcopy(clock))
+                if group_successor:
+                    launch_guard(tmp)
+                    result["launch_profile_digest"] = groups.PROFILE_DIGEST
                 def generation(name):
                     role = pfds[name]
                     def traced_by_owner(tid):
@@ -193,7 +236,7 @@ def hold_stopped_roles(ticket, *, nomination, nomination_pin, worker_invocation_
     binding._invocation(worker_invocation_id)
     _need(worker_invocation_id not in (n["service_invocation_id"],n["sensor_invocation_id"]) and
           n["manager_peer"] == [os.getpid(),os.geteuid(),os.getegid()], "wrong role owner or shared invocation")
-    _same(n["service_code"],dict(SERVICE_CODE),"nominated task service is not the released package")
+    _group_successor(n["service_code"])
     owner = (os.getpid(),threading.get_native_id(),os.geteuid(),os.getegid())
     with _observe_held(ticket,n,worker_invocation_id,deadline) as read:
         held = _Held(read,owner,deadline)

@@ -1,0 +1,10 @@
+{
+  "schema": "aragorn/fixed-task-group-launch-overlay/v2",
+  "base_payload_sha256": "57284c68ac3785e694cbc06dde9b3c5449df7d552f6316e6d6474e4d296ce3dc",
+  "files": {
+    "/usr/lib/systemd/system/aragorn-pi-task-worker.service": "sha256:489bd124087947a192e01cc2ee2eb4bda55ce786d99cac35de7d45638f75a66c",
+    "/usr/lib/systemd/system/aragorn-pi-task.service": "sha256:694a8e139a644f3890ee3b2b06ba3a62ef9a43ace9cd6a186f86ae4e2fa80168",
+    "/var/lib/aragorn/pi-task-runtime/observer/worker-credentials": "sha256:4790a1caec8caf409dd101b2a86d9b12578e0c819a796d492dd7d70f45a1ae59",
+    "/opt/aragorn/bin/service-credentials": "sha256:b648018bf89c5c4ff29e10512ed96bbcaf843c355d797c0dadc9349b92fb39aa"
+  }
+}

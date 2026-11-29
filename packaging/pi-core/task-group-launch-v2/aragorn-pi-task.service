@@ -1,0 +1,37 @@
+[Unit]
+Description=Aragorn one-shot fixed task service for an owned measurement
+StartLimitBurst=1
+StartLimitIntervalSec=1
+
+[Service]
+Type=exec
+User=aragorn-pi-task
+Group=aragorn-pi-task
+DynamicUser=yes
+ExecStart=/opt/aragorn/bin/service-credentials
+Restart=no
+RuntimeMaxSec=30s
+TimeoutStopSec=1s
+KillMode=control-group
+NoNewPrivileges=yes
+# Only the pinned static credential launcher receives these. It clears every set before exec.
+CapabilityBoundingSet=CAP_SETGID CAP_SETPCAP
+AmbientCapabilities=CAP_SETGID CAP_SETPCAP
+UMask=0077
+PrivateDevices=yes
+PrivateNetwork=yes
+PrivateMounts=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectControlGroups=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectKernelLogs=yes
+LockPersonality=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX
+SystemCallArchitectures=native
+TemporaryFileSystem=/run:ro
+BindReadOnlyPaths=/run/aragorn-pi-task-owner
+BindReadOnlyPaths=/opt/aragorn/fixed-task/src:/opt/aragorn/src

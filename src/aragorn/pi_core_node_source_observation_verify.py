@@ -173,17 +173,28 @@ def _fd_identity(value):
     return value["device"], value["inode"], value["mode"]
 
 
-def verify_pi_node_source_observation(
-    raw, *, expected_observation_digest, expected_bindings, expected_worker,
+def verify_pi_node_source_observation(raw, **inputs):
+    """Historical recording contract: a candidate cannot opt itself into new operations."""
+    return _verify_node(raw, None, **inputs)
+
+
+def _verify_node(
+    raw, fixed_capget_profile, /, *, expected_observation_digest, expected_bindings, expected_worker,
     expected_clock, expected_gate_identity, expected_profile_raw,
     source_inventory_raw, loader_inventory_raw, expected_root_peer,
     expected_root_endpoints, expected_challenge, boundary_boottime_ns, evidence_cas,
 ):
     """Replay caller-pinned recorded delivery only, not acquisition authenticity."""
+    capget = fixed_capget_profile is not None
     record = _fields(_retained(raw, expected_observation_digest, evidence_cas, "NODE_REPLAY_CAPTURE_PIN"),
                      {"schema", "architecture", "bindings", "worker", "clock", "sources",
-                      "required_sources", "loaders", "state", "events", "accounting"})
-    _require(record["schema"] == "aragorn/pi-core-node-source-observation/v2"
+                      "required_sources", "loaders", "state", "events", "accounting"}
+                     | ({"capget_profile_digest"} if capget else set()))
+    if capget:
+        from . import pi_core_task_capget_verify as cap
+        _require(record["capget_profile_digest"]==_pin(fixed_capget_profile), "STATIC_CAPGET_PROFILE")
+    _require(record["schema"] == ("aragorn/static-task-node-source-observation/v3" if capget else
+                                  "aragorn/pi-core-node-source-observation/v2")
              and record["architecture"] == "linux-arm64" and record["state"] == "HELD",
              "NODE_REPLAY_HELD_ARM64_REQUIRED")
     _fields(expected_bindings, _BINDINGS)
@@ -228,6 +239,7 @@ def verify_pi_node_source_observation(
     completed_calls, created_objects, stdio = set(), {}, {}
     ranges, read_paths = {path: [] for path in sources}, set()
     pending_children = {}
+    query_count, last_query_end = 0, None
 
     def held_epoch(value):
         _require(type(value) is int and value == epoch and barrier is not None
@@ -278,7 +290,7 @@ def verify_pi_node_source_observation(
             call = tasks[tid]["call"]
             if call is not None and call.get("exit") is None:
                 number, args = call["entry"]["syscall"], call["entry"]["args"]
-                sensitive = number in _READS or number in {220, 435} or number == 222 and not args[3] & 0x20
+                sensitive = number in _READS or number in {90, 220, 435} or number == 222 and not args[3] & 0x20
                 _require(not sensitive or call.get("operation") is not None, "NODE_REPLAY_UNANNOTATED_EFFECT")
                 if number in _CREATE:
                     held_epoch(epoch)
@@ -350,7 +362,9 @@ def verify_pi_node_source_observation(
                         _uint(argument, maximum=_U64)
                     _require(not (executed and number == 221), "NODE_REPLAY_LATER_EXEC")
                     _require(number in _ORDINARY or number in _READS or number in _CREATE
-                             or number in {220, 221, 222, 435}, "NODE_REPLAY_UNSUPPORTED_SYSCALL")
+                             or number in {220, 221, 222, 435} or
+                             (number == 90 and capget and executed and tid == leader and not seen_nonces),
+                             "NODE_REPLAY_UNSUPPORTED_SYSCALL")
                     args = event["args"]
                     if number == 56:
                         _require(args[2] & (3 | 0x40 | 0x200 | 0x400 | 0x410000) == 0,
@@ -382,7 +396,11 @@ def verify_pi_node_source_observation(
                     if number == 221:
                         _require(executed and event["result"] == 0, "NODE_REPLAY_FAILED_EXEC")
                     operation = call.get("operation")
-                    if operation is not None and operation["kind"] in {"READ_ENTER", "LOADER_READ_ENTER", "MAP_ENTER", "IO_ENTER"}:
+                    if number == 90:
+                        _require(operation is not None and operation["kind"]=="CAPGET_ENTER"
+                                 and tid==file_operation, "STATIC_CAPGET_UNATTESTED_EXIT")
+                        call["exit"] = event
+                    elif operation is not None and operation["kind"] in {"READ_ENTER", "LOADER_READ_ENTER", "MAP_ENTER", "IO_ENTER"}:
                         call["exit"] = event
                     elif number in _CREATE and not event["is_error"]:
                         call["exit"] = event
@@ -454,6 +472,28 @@ def verify_pi_node_source_observation(
                          and type(row["rdev"]) is int and row["rdev"] == 259,
                          "NODE_REPLAY_STDIO_NULL")
                 stdio[fd] = object_id
+        elif kind == "CAPGET_ENTER" and capget:
+            _fields(event, _COMMON | {"pid","call_id","epoch","header_hex","stack_map","status_hex"})
+            tid,call = entered(event,90)
+            _require(tid==leader and set(tasks)=={leader} and executed and not seen_nonces and file_operation is None and
+                     (last_query_end is None or last_query_end<now) and tasks[tid]["stop"] is call["entry"],
+                     "STATIC_CAPGET_ORDER")
+            cap.verify_sample(event,call["entry"]["args"],expected_worker,expected_root_peer[0])
+            call["operation"],file_operation = event,tid
+        elif kind == "CAPGET_EXIT" and capget:
+            _fields(event, _COMMON | {"pid","call_id","epoch","header_hex","stack_map","status_hex","exit_seq","data_hex"})
+            held_epoch(event["epoch"])
+            tid = _uint(event["pid"],1,2**31-1)
+            call = tasks[leader]["call"]
+            _require(tid==file_operation==leader and call is not None and call.get("exit") is not None and
+                     call["exit"] is tasks[tid]["stop"] and type(event["call_id"]) is int and
+                     event["call_id"]==call["entry"]["seq"] and call["operation"]["kind"]=="CAPGET_ENTER" and
+                     epoch>call["operation"]["epoch"],"STATIC_CAPGET_EXIT_JOIN")
+            cap.verify_sample(event,call["entry"]["args"],expected_worker,expected_root_peer[0])
+            cap.verify_result(event,call["operation"],call["exit"])
+            completed_calls.add(event["call_id"])
+            tasks[tid]["call"], file_operation = None,None
+            query_count,last_query_end = query_count+1,now
         elif kind in {"READ_ENTER", "LOADER_READ_ENTER", "IO_ENTER"}:
             fields = {"pid", "call_id", "syscall", "fd", "count", "iovecs", "epoch", "identity"}
             fields |= {"channel"} if kind == "IO_ENTER" else {"offset", "path", "digest"}
@@ -639,6 +679,10 @@ def verify_pi_node_source_observation(
             _fields(event, _COMMON | {"nonce", "issued_ns", "deadline_ns", "epoch", "tasks",
                                      "stops_before", "stops_after", "all_stopped"})
             issued, deadline = _uint(event["issued_ns"]), _uint(event["deadline_ns"])
+            if capget:
+                _require(last_query_end is not None and last_query_end < issued and
+                         not any(t["call"] and t["call"]["entry"]["syscall"]==90 for t in tasks.values()),
+                         "STATIC_CAPGET_NOT_CHALLENGE_PROGRESS")
             nonce = event["nonce"]
             _require(type(nonce) is str and re.fullmatch(r"[0-9a-f]{64}", nonce) is not None
                      and nonce not in seen_nonces and last_challenge < issued <= now < deadline
@@ -688,12 +732,14 @@ def verify_pi_node_source_observation(
             _require(low <= end, "NODE_REPLAY_SOURCE_DELIVERY_GAP")
             end = max(end, high)
         _require(end == sources[path]["identity"]["size"], "NODE_REPLAY_INCOMPLETE_SOURCE_DELIVERY")
-    return dict(schema="aragorn/pi-core-node-source-replay/v2", status="CONSISTENT_REQUIRED_SOURCE_DELIVERY",
+    return dict(schema="aragorn/pi-core-node-source-replay/v2" if not capget else
+                       "aragorn/static-task-node-source-replay/v3", status="CONSISTENT_REQUIRED_SOURCE_DELIVERY",
                 observation_digest=expected_observation_digest, required_source_count=len(required),
                 threads_observed=counters["threads_observed"], threads_exited=counters["threads_exited"],
                 bytes_read=counters["bytes_read"], loader_mapping_attempts=counters["maps_exited"],
                 loader_mappings=sum(event["kind"] == "MAP_EXIT" and not event["is_error"] for event in events),
                 acquisition_authenticity_verified=False, sensor_health_verified=False,
-                effect_authorized=False, v8_execution_verified=False, phase3_qualified=False)
+                effect_authorized=False, v8_execution_verified=False, phase3_qualified=False,
+                **(dict(verified_self_capget_calls=query_count,recorded_fresh_source_challenge=True) if capget else {}))
 
 

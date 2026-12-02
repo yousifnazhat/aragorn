@@ -1,6 +1,6 @@
 """Independent recorded entrypoint delivery for the packaged static task."""
 from .oci_worker_protocol import canonical_digest
-from .pi_core_node_source_observation_verify import verify_pi_node_source_observation
+from .pi_core_node_source_observation_verify import _verify_node
 from .pi_core_restricted_profile import ENTRY_PATH, GATE_PATH, NODE_ARGV, NODE_SHA256
 from .pi_core_source_observation_verify import _digest, _document, _fields, _identity, _pin, _require, _same, _uint
 
@@ -29,7 +29,16 @@ def _original(cas, pin, schema, fields):
     return doc
 
 
-def verify_task_entry_read(raw, *, binding_digest, authorization_digest, exec_digest, transition_digest, **replay_inputs):
+def verify_task_entry_read(raw, **replay_inputs):
+    return _verify_task(raw,None,**replay_inputs)
+
+
+def verify_task_self_capget_entry_read(raw, *, expected_capget_profile_digest, **replay_inputs):
+    """Only the externally nominated successor release may select this version."""
+    return _verify_task(raw,_pin(expected_capget_profile_digest),**replay_inputs)
+
+
+def _verify_task(raw, capget_profile, /, *, binding_digest, authorization_digest, exec_digest, transition_digest, **replay_inputs):
     """Caller nominates the original CAS pins independently of the candidate trace."""
     cas = replay_inputs["evidence_cas"]
     b = _pinned_sidecar(cas,binding_digest)
@@ -40,6 +49,7 @@ def verify_task_entry_read(raw, *, binding_digest, authorization_digest, exec_di
         _require(b["launch_profile_digest"] == _GROUP_LAUNCH,"STATIC_REPLAY_LAUNCH_PROFILE")
         package_pins = {**_PINS,_UNIT_PATH:_GROUP_WORKER_UNIT}
     else:
+        _require(capget_profile is None, "STATIC_CAPGET_GROUP_LAUNCH_REQUIRED")
         _fields(b,fields)
         _require(b["schema"]=="aragorn/static-task-source-binding/v1","STATIC_REPLAY_SIDECAR_SCHEMA")
     worker,clock,files = b["worker"],b["clock"],b["files"]
@@ -74,6 +84,9 @@ def verify_task_entry_read(raw, *, binding_digest, authorization_digest, exec_di
     node = _fields(execution["node"],{"worker","clock","node_identity","node_digest","node_argv_hex","tracer_tid"})
     _same([node["worker"],node["clock"]],[worker,clock],"STATIC_REPLAY_EXEC_WORKER")
     _uint(node["tracer_tid"],1,(1<<31)-1)
+    if capget_profile is not None:
+        _require(list(replay_inputs["expected_root_peer"]) == [node["tracer_tid"],0,0],
+                 "STATIC_CAPGET_ORIGINAL_ROOT_TRACER")
     _same([node["node_identity"],node["node_digest"],node["node_argv_hex"]],
           [files[NODE_ARGV[0]]["identity"],pins["node_digest"],argv.hex()],"STATIC_REPLAY_NODE_EXECUTABLE")
     pid = worker["pid"]
@@ -85,7 +98,7 @@ def verify_task_entry_read(raw, *, binding_digest, authorization_digest, exec_di
 
     # Recompute syscall entry/exit pairs, actual byte intervals, thread membership and full coverage.
     # This also verifies CAS originals, instrumentation accounting and the independent observation pin.
-    result = verify_pi_node_source_observation(raw,**replay_inputs)
+    result = _verify_node(raw,capget_profile,**replay_inputs)
     record = _document(raw)
     seq = _uint(link["stop_seq"],1,len(record["events"]))
     stop = record["events"][seq-1]
@@ -98,8 +111,11 @@ def verify_task_entry_read(raw, *, binding_digest, authorization_digest, exec_di
     entry = entries[0]
     _same([entry["identity"],entry["digest"]],[files[ENTRY_PATH]["identity"],_PINS[ENTRY_PATH]],
           "STATIC_REPLAY_ENTRY_IDENTITY")
-    return dict(schema="aragorn/static-task-entry-replay/v1",status="CONSISTENT_RECORDED_STATIC_ENTRY_DELIVERY",
+    return dict(schema="aragorn/static-task-entry-replay/v1" if capget_profile is None else
+                       "aragorn/static-task-entry-replay/self-capget-v1",status="CONSISTENT_RECORDED_STATIC_ENTRY_DELIVERY",
                 binding_digest=binding_digest,transition_digest=transition_digest,
                 observation_digest=result["observation_digest"],entrypoint_digest=entry["digest"],
                 entrypoint_bytes=entry["identity"]["size"],acquisition_authenticity_verified=False,
-                v8_execution_verified=False,sensor_health_verified=False,effect_authorized=False,phase3_qualified=False)
+                v8_execution_verified=False,sensor_health_verified=False,effect_authorized=False,phase3_qualified=False,
+                **({k:result[k] for k in ("verified_self_capget_calls","recorded_fresh_source_challenge")}
+                   if capget_profile is not None else {}))

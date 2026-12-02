@@ -18,6 +18,23 @@ RELEASE = Path("/etc/aragorn/approvals/fixed-worker-observation-only.json")
 SCOPE = "FIXED_ORIGINAL_ENTRY_READ_AND_HEALTH_NO_TASK"
 IMAGE = "sha256:3d8db37fa9a8a0c8676dfc0ee3eb41fd0049d66cb055a792bddc8f4123443ae1"
 RUNTIME = "sha256:b4c9e04a9076375bfdc7514a2378096f52601c6933e9f79fdf99301477ef43b1"
+SELF_CAPGET_GRANT = "aragorn/local-fixed-worker-observation/v2"
+
+
+def observation_deployment(*, self_capget):
+    deployment=dict(image_digest=IMAGE,launch_profile_digest=launch.PROFILE_DIGEST,
+                    base_payload_digest="sha256:"+PAYLOAD_SHA256)
+    if self_capget:
+        from .pi_core_task_capget_profile import PROFILE_DIGEST
+        deployment["capture_profile_digest"]=PROFILE_DIGEST
+    return deployment
+
+
+def capget_nonce(grant):
+    """Independent private challenge nomination. The clock starts only after the full read."""
+    _need(grant["schema"]==SELF_CAPGET_GRANT,"different challenge scope")
+    return canonical_digest(dict(domain="aragorn/local-capget-health-nonce/v1",
+                                 observation_id=grant["observation_id"],boot_id=grant["boot_id"]))[7:]
 
 
 def read_grant(inputs, release_pin):
@@ -25,12 +42,12 @@ def read_grant(inputs, release_pin):
     g = inputs.read(RELEASE, _pin(release_pin), 4096)
     _keys(g, ("schema", "scope", "deployment", "boot_id", "observation_id", "claim_directory",
               "not_before_unix_ns", "expires_unix_ns"))
-    _need(g["schema"] == "aragorn/local-fixed-worker-observation/v1" and g["scope"] == SCOPE
+    _need(g["schema"] in ("aragorn/local-fixed-worker-observation/v1",SELF_CAPGET_GRANT) and g["scope"] == SCOPE
           and isinstance(g["observation_id"], str) and re.fullmatch("[0-9a-f]{64}", g["observation_id"])
           and g["boot_id"] == Path("/proc/sys/kernel/random/boot_id").read_text("ascii").strip(),
           "wrong observation scope, nonce or boot")
-    _same(g["deployment"], dict(image_digest=IMAGE, launch_profile_digest=launch.PROFILE_DIGEST,
-                                 base_payload_digest="sha256:"+PAYLOAD_SHA256), "different observation deployment")
+    _same(g["deployment"], observation_deployment(self_capget=g["schema"]==SELF_CAPGET_GRANT),
+          "different observation deployment")
     task.ledger._window(g,inputs.deadline)
     inputs.guard()
     return g
@@ -111,6 +128,9 @@ def hold_readonly_owner(*,inputs,release_pin,publish):
         # Deliberately supply no task, service listener, activation or measurement context.
         h = _ReadOnlyOwner(stack,None,None,deadline,holder,guard,None,intake,gates,life)
         h.deployment_digest = canonical_digest(g["deployment"])
+        h.capget_profile_digest = g["deployment"].get("capture_profile_digest")
+        if h.capget_profile_digest:
+            h.capget_challenge_nonce = capget_nonce(g)
         h.listeners = listeners
         try:
             yield h

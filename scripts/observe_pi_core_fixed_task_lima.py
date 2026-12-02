@@ -192,7 +192,7 @@ def run(pin):
     from aragorn.pi_core_coordinator_entry import _Inputs
     from aragorn.cas import CAS
     from aragorn.oci_worker_protocol import canonical_json
-    from aragorn.pi_core_task_trace_store import _DOCS, _PARTS, _replay
+    from aragorn.pi_core_task_trace_store import _DOCS, _PARTS, _replay, _replay_self_capget
     boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
     unit_pins = {WS:profile.WORKER_UNIT_DIGEST,SS:profile.SERVICE_UNIT_DIGEST}
     for unit,p in unit_pins.items():
@@ -218,6 +218,13 @@ def run(pin):
         stack.callback(inputs.close)
         grant = owner.read_grant(inputs,pin)
         need(grant["boot_id"]==boot,"different nominated boot")
+        capget = grant["schema"]==owner.SELF_CAPGET_GRANT
+        if capget:
+            from aragorn.pi_core_task_capget_profile import FILES
+            for rel,digest in FILES.items():
+                path = (SRC.parent/"diagnostic"/"observe-fixed-task.py" if rel=="scripts/observe_pi_core_fixed_task_lima.py"
+                        else SRC/Path(rel).relative_to("src"))
+                pinned(path,digest,1<<20)
         OUT.mkdir(mode=0o700)
         save("start-claim.json",canonical_json({"release_digest":pin,"boot_id":boot,"observation_id":grant["observation_id"]}))
         def save_refusal(data):
@@ -276,6 +283,8 @@ def run(pin):
     isolated()
     # Replay after retiring the two roles. Archive the raw inputs even if their independent verification refuses.
     records,kwargs = result["records"],dict(result["replay_inputs"])
+    if capget:
+        need(kwargs["expected_challenge"]["nonce"]==owner.capget_nonce(grant),"different nominated health challenge")
     need(set(records)==set(_PARTS),"incomplete raw sidecars")
     def put(data):
         need(type(data) is bytes and 0<len(data)<=4<<20,"unbounded trace original")
@@ -285,7 +294,7 @@ def run(pin):
     for key,field in _DOCS.items():
         need(put(kwargs.pop(key))==kwargs["expected_bindings"][field],"different evidence manifest")
     save("replay.json",canonical_json(dict(pins=pins,expected=kwargs)))
-    proof = _replay(CAS(casdir,read_only=True),pins,kwargs)
+    proof = (_replay_self_capget if capget else _replay)(CAS(casdir,read_only=True),pins,kwargs)
     emit(replay=proof,challenge=kwargs["expected_challenge"],worker=kwargs["expected_worker"],clock=kwargs["expected_clock"])
 
 

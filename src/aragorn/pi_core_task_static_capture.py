@@ -35,15 +35,33 @@ class _CaptureSession(_StaticSession, node._NodeSession):
         self._created_pair = None
         self.gate_release_seen = False
         self._refused_stop = None
+        self._in_challenge = False
 
     def _handle(self, event, deadline):
         try:
+            if event.get("syscall")==90 and event["op"]=="ENTRY" and getattr(self._held,"capget_profile_digest",None):
+                from . import pi_core_task_capget
+                return pi_core_task_capget.capture(self,event,deadline)
             return super()._handle(event,deadline)
         except BaseException:
             # Keep the innermost failed stop, rather than guessing from the latest wait.
             if self._refused_stop is None:
                 self._refused_stop = event
             raise
+
+    def _challenge(self, **challenge):
+        self._in_challenge = True
+        try:
+            return super()._challenge(**challenge)
+        finally:
+            self._in_challenge = False
+
+    def snapshot(self):
+        raw=super().snapshot()
+        if pin:=getattr(self._held,"capget_profile_digest",None):
+            from . import pi_core_task_capget
+            raw.update(schema=pi_core_task_capget.SCHEMA,capget_profile_digest=pin)
+        return raw
 
     def _refusal_raw(self, original, error):
         events = self.observer._events
@@ -61,10 +79,22 @@ class _CaptureSession(_StaticSession, node._NodeSession):
         # Preserve the original wait and interpretation even after they leave the tail.
         keep.update(r["seq"] for r in events if r["kind"]=="EXEC" or r["kind"]=="STOP" and r["event"]==4)
         rows = [r for r in events if r["seq"] in keep]
+        pin=getattr(self._held,"capget_profile_digest",None)
+        extra={}
+        if pin:
+            # Keep the first complete query, plus a distinct currently refused query, if any.
+            complete=next((r for r in events if r["kind"]=="CAPGET_EXIT"),None)
+            if complete:
+                keep.update(range(complete["call_id"],complete["seq"]+1))
+            if failed and failed.get("syscall")==90:
+                keep.update(range(failed["seq"],min(len(events)+1,failed["seq"]+12)))
+            rows=[r for r in events if r["seq"] in keep]
+            extra={"capget_profile_digest":pin}
         raw = canonical_json(dict(schema="aragorn/static-task-capture-refusal/v1",status="REFUSED_INCOMPLETE",
             binding=original,reason=str(error)[:256],error_type=type(error).__name__,consumed_exec=link,
             failed_stop_seq=failed["seq"] if failed is not None else None,events=rows,
-            total_events=len(events),total_stops=len(stops),selection="exec-and-failed-stop-plus-last-16-stops"))
+            total_events=len(events),total_stops=len(stops),selection=("exec-capget-and-failed-stop-plus-last-16-stops"
+            if pin else "exec-and-failed-stop-plus-last-16-stops"),**extra))
         _need(len(raw)<=REFUSAL_LIMIT,"refusal sidecar byte bound exceeded")
         return raw
 
@@ -266,8 +296,10 @@ def capture_static_entry(held, *, payload_raw, retain_refusal=None):
                     time.sleep(0.0002)
             held._lifetime.require_active(o)
             held._custody()
+            nonce=(held.capget_challenge_nonce if getattr(held,"capget_profile_digest",None) else secrets.token_hex(32))
+            _need(type(nonce) is str and re.fullmatch("[0-9a-f]{64}",nonce),"missing independently nominated health nonce")
             issued = source._tick()
-            challenge = dict(nonce=secrets.token_hex(32),issued_ns=issued,deadline_ns=issued+source.CHALLENGE_NS)
+            challenge = dict(nonce=nonce,issued_ns=issued,deadline_ns=issued+source.CHALLENGE_NS)
             s._challenge(**challenge)
             boundary = source._tick()
             records = held.entry_replay_records(o)

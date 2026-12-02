@@ -46,11 +46,27 @@ def _receipt_pair(reader, fd, binding_digest, receipt_digest):
 
 
 def _replay(reader, pins, expected):
+    return _read_replay(reader,pins,expected,verify_task_entry_read,{})
+
+
+def _replay_self_capget(reader, pins, expected):
+    """Selected by the operator's grant, never by the untrusted trace schema."""
+    from .pi_core_task_readonly_owner import observation_deployment
+    from .oci_worker_protocol import canonical_digest
+    deployment=observation_deployment(self_capget=True)
+    _need(expected["expected_bindings"]["deployment_digest"]==canonical_digest(deployment),
+          "wrong self-capget observation deployment")
+    from .pi_core_task_entry_replay import verify_task_self_capget_entry_read
+    return _read_replay(reader,pins,expected,verify_task_self_capget_entry_read,
+                        dict(expected_capget_profile_digest=deployment["capture_profile_digest"]))
+
+
+def _read_replay(reader, pins, expected, verify, profile):
     _keys(expected,_EXPECTED)
     bindings = expected["expected_bindings"]
     docs = {key:reader.read(_pin(bindings[field]),max_bytes=_LIMIT) for key,field in _DOCS.items()}
     raw = reader.read(pins["expected_observation_digest"],max_bytes=_LIMIT)
-    return verify_task_entry_read(raw,**pins,**expected,**docs,evidence_cas=reader)
+    return verify(raw,**pins,**expected,**docs,**profile,evidence_cas=reader)
 
 
 def retain_task_trace(*, store, receipt_directory, expected_roots, records, observation_raw, deadline,

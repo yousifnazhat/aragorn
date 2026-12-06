@@ -2,6 +2,18 @@
   "schema": "aragorn/phase3-pipeline/v1",
   "stages": [
     {
+      "id": "pi-core-linux-arm64-no-ring-object",
+      "description": "Build and inspect only the reviewed Linux arm64 libuv translation unit from pinned local inputs. This is not a linked Node, worker execution, or health evidence.",
+      "tests": ["test_pi_core_node_no_ring_source"],
+      "inputs": [
+        "scripts/phase3_task_owner_pipeline.py",
+        "packaging/pi-core/node-no-ring-v1/linux-arm64.patch",
+        "tests/test_pi_core_node_no_ring_source.py"
+      ],
+      "needs": [],
+      "timeout_seconds": 90
+    },
+    {
       "id": "pi-core-fixed-self-capget-offline",
       "description": "Check fixed-worker self-capget, independent evidence replay, distinct health and versioned nomination. No live operations.",
       "tests": [

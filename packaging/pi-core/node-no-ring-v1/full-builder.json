@@ -1,0 +1,35 @@
+{
+  "schema": "aragorn/managed-arm64-node-build-inputs/v1",
+  "scope": "Managed Linux AArch64 only. The downstream patch is maintained by Aragorn, not by Node.js.",
+  "node_version": "24.22.2",
+  "source_sha256": "8fe2ec1723bb9f8d0b683907c82708debbeda64af21cb2aa214c4241eed0a061",
+  "patch_sha256": "77c7ab57cafd615bb4d63ec8265dbd130c6f82b32108be40ae6a3475c1be3118",
+  "recipe_sha256": "51111cc9be716a84144d38b3dbb03425e9f81ea0da0b090d01b7cf77c17ffd88",
+  "linux_c_sha256_after_patch": "c07b25805294981f3e0bb51498c5d9b4548193848f57a8177b7cba9514fd3940",
+  "builder": {
+    "local_image_id": "sha256:dc40a13b61304647ed7e5d581d246b86413dfc29d63c6d018310feb93cd98fc0",
+    "repo_digest": "golang@sha256:dc40a13b61304647ed7e5d581d246b86413dfc29d63c6d018310feb93cd98fc0",
+    "platform": "linux/arm64",
+    "distribution": "Debian 12",
+    "gcc_and_gxx": "12.2.0",
+    "glibc": "2.36",
+    "python": "3.11.2",
+    "gnu_make": "4.3"
+  },
+  "isolation": {
+    "pull": "never",
+    "network": "none",
+    "read_only_root": true,
+    "drop_all_capabilities": true,
+    "no_new_privileges": true,
+    "restart": "no",
+    "identity": "501:20",
+    "inputs": "private read-only /inputs",
+    "work": "single fresh private /work",
+    "tmp": "private tmpfs",
+    "cpu_limit": 4,
+    "memory_bytes": 11811160064,
+    "pids_limit": 300,
+    "timeout_seconds": 21600
+  }
+}

@@ -87,7 +87,8 @@ def startup(path):
     def check_tool():
         require(sha256(regular_bytes(OBJDUMP, 64 << 20)) == OBJDUMP_PIN, "objdump differs")
     check_tool()
-    syms = listing(path, ("--syms", "--section=.text"), 64 << 20)
+    # Apple's objdump doesn't apply -j to --syms. Match .text in the records.
+    syms = listing(path, ("--syms",), 64 << 20)
     extents, decoded = {}, {}
     for name, bound in ((INIT, 2048), (CALLER, 8192)):
         matches = re.findall(rf"^([0-9a-f]+)\s+[lg]\s+F\s+\.text\s+([0-9a-f]+)\s+{name}$",
@@ -139,7 +140,15 @@ def inspect(node, expected_sha256, os_root):
         for body in files.values():
             key = sha256(body)
             if key not in reports:
-                reports[key] = abi._readelf(body)
+                # GNU readelf prints large st_size values in hex. Canonicalize only
+                # that numeric column; the frozen parser still checks all rows and indexes.
+                header, table, rest = abi._readelf(body).partition("Symbol table for image contains ")
+                rows, versions, suffix = rest.partition("Version symbols section ")
+                require(table and versions, "missing dynamic symbol/version table")
+                rows = re.sub(
+                    r"^([ \t]*[0-9]+:[ \t]+[0-9a-f]{16}[ \t]+)0x([0-9a-f]{1,16})(?=[ \t]+OBJECT[ \t])",
+                    lambda m: m[1] + str(int(m[2], 16)), rows, flags=re.M)
+                reports[key] = header + table + rows + versions + suffix
         verified = []
         for requester, body in files.items():
             report = reports[sha256(body)]

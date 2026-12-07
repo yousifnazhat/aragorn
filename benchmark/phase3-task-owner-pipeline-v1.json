@@ -2,6 +2,26 @@
   "schema": "aragorn/phase3-pipeline/v1",
   "stages": [
     {
+      "id": "pi-core-linked-node-full-artifact",
+      "description": "Inspect the complete nominated Linux ARM64 Node executable against the exact retained worker OS and save its startup and versioned-import evidence. No target execution, automatic runtime approval or worker-health claim.",
+      "tests": ["test_pi_core_linked_node_artifact"],
+      "inputs": [
+        "scripts/phase3_task_owner_pipeline.py",
+        "scripts/check_pi_core_managed_node_elf.py",
+        "scripts/check_pi_core_host_abi.py",
+        "scripts/build_pi_core_linux.py",
+        "scripts/prepare_pi_core_os_root.py",
+        "packaging/pi-core/os-artifact-v1.json",
+        "packaging/pi-core/node-no-ring-v1/linked-build-output.json",
+        "packaging/pi-core/node-no-ring-v1/full-builder.json",
+        "packaging/pi-core/node-no-ring-v1/build-full.sh",
+        "packaging/pi-core/node-no-ring-v1/linux-arm64.patch",
+        "tests/test_pi_core_linked_node_artifact.py"
+      ],
+      "needs": [],
+      "timeout_seconds": 120
+    },
+    {
       "id": "pi-core-linked-node-selection",
       "description": "Refuse implicit or mismatched linked Node release selection; bind a separately projected manager and independent replay to the nominated release. No deployment, worker launch or replay of live evidence.",
       "tests": ["test_pi_core_task_linked_node_profile"],

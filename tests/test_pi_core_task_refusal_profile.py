@@ -32,7 +32,7 @@ class RefusalProfile(unittest.TestCase):
         reader = PREFIX + "refused_read.py"
         self.assertEqual(set(result), set(before) | {capture, reader})
         self.assertEqual(result[reader], read(reader))
-        self.assertIn(b"class _CaptureSession(RefusedRead, _StaticSession,", result[capture])
+        self.assertIn(b"class _CaptureSession(RefusedRead, _CaptureBase):", result[capture])
         profile = PREFIX + "capget_profile.py"
         self.assertIn(DIAGNOSTIC.encode(), result[profile])
         for name in before.keys() - {profile}:

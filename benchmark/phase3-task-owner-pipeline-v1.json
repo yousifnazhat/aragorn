@@ -8,6 +8,8 @@
         "test_pi_core_task_refused_read"
       ],
       "inputs": [
+        "packaging/pi-core/node-no-ring-v1/linked-node-independent-review.json",
+        "packaging/pi-core/node-no-ring-v1/linked-node-owner-release.json",
         "scripts/phase3_task_owner_pipeline.py",
         "src/aragorn/__init__.py",
         "src/aragorn/acquire.py",
@@ -133,6 +135,7 @@
         "src/aragorn/pi_core_task_guest_binding.py",
         "src/aragorn/pi_core_task_guest_channels.py",
         "src/aragorn/pi_core_task_installed_inventory.py",
+        "src/aragorn/pi_core_task_linked_node_profile.py",
         "src/aragorn/pi_core_task_observer_binding.py",
         "src/aragorn/pi_core_task_owner.py",
         "src/aragorn/pi_core_task_owner_copy.py",
@@ -140,6 +143,7 @@
         "src/aragorn/pi_core_task_owner_roles.py",
         "src/aragorn/pi_core_task_readonly_owner.py",
         "src/aragorn/pi_core_task_reference.py",
+        "src/aragorn/pi_core_task_refusal_profile.py",
         "src/aragorn/pi_core_task_refused_read.py",
         "src/aragorn/pi_core_task_retired_trace.py",
         "src/aragorn/pi_core_task_service.py",
@@ -171,6 +175,7 @@
         "src/aragorn/runtime_tetragon_stats_map.py",
         "src/aragorn/vendor_reports.py",
         "src/aragorn/zip_inventory.py",
+        "tests/test_pi_core_task_refusal_profile.py",
         "tests/test_pi_core_task_refused_read.py"
       ],
       "needs": [],

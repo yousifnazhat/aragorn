@@ -31,8 +31,12 @@ def project_refusal(projected, read, ref):
     result[reader] = source
     anchor = "from .pi_core_task_tracer_lifetime import _StaticSession"
     module = _one(template, anchor, anchor + "\nfrom .pi_core_task_refused_read import RefusedRead")
-    result[capture] = _one(module, "class _CaptureSession(_StaticSession,",
-                           "class _CaptureSession(RefusedRead, _StaticSession,")
+    # The frozen class defines its own _refusal_raw. Putting the diagnostic
+    # among its bases would dispatch to that v1 writer, losing the witness.
+    module = _one(module, "class _CaptureSession(_StaticSession,", "class _CaptureBase(_StaticSession,")
+    boundary = "def capture_static_entry("
+    result[capture] = _one(module, boundary,
+                           "class _CaptureSession(RefusedRead, _CaptureBase):\n    pass\n\n\n" + boundary)
     pins = _one(result[profile], _CAPTURE, _sha(result[capture]))
     pins = _one(pins, "FILES = {", f'FILES = {{\n    "{reader}": "sha256:{_READER}",')
     result[profile] = _one(pins, 'schema="aragorn/fixed-worker-linked-capget-profile/v1"',

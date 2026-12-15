@@ -7,10 +7,17 @@ from unittest.mock import Mock, patch
 
 from aragorn import pi_core_task_static_capture as cap, pi_core_task_refused_read as diag
 from aragorn.oci_worker_protocol import canonical_digest
+from test_pi_core_task_refusal_profile import DIAGNOSTIC, PREFIX, RELEASE, linked, project_refusal, read
 
 
-class Capture(diag.RefusedRead, cap._CaptureSession):
-    pass
+def projected_session():
+    owner = linked._nomination(read(linked.OWNER), "owner-release")
+    reviewer = linked._nomination(read(linked.VERIFIER), "independent-review")
+    sources = project_refusal(linked._project(read, owner, reviewer, RELEASE), read, DIAGNOSTIC)
+    path = PREFIX + "static_capture.py"
+    namespace = dict(__package__="aragorn", __name__="aragorn.test_projected_capture")
+    exec(compile(sources[path], path, "exec"), namespace)
+    return namespace["_CaptureSession"]
 
 
 def metadata():
@@ -19,8 +26,12 @@ def metadata():
 
 
 class RefusedRead(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.session = projected_session()
+
     def setUp(self):
-        s = self.s = object.__new__(Capture)
+        s = self.s = object.__new__(self.session)
         w = dict(pid=42, start_ticks=11)
         self.binding = dict(worker=w)
         self.stop = dict(kind="STOP", seq=1, op="ENTRY", event=0, status=0x857f,

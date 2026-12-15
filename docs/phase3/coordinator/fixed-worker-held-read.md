@@ -37,3 +37,20 @@ Only the three new stages in the task-owner pipeline ran:
 
 The original missing-projection failure (`28e91b374b9f`) and the incomplete
 mock stat record (`f76d054378e2`) are retained. No predecessor was rerun.
+
+## First packaging attempt: incomplete; preserved
+
+Source `92e40ba`, merge `42dd6d7`: in the isolated Lima guest the worker
+again requested 1,024 bytes on FD 17 (stop 1673). The package emitted v1,
+so host replay rejected the missing fields (`SOURCE_REPLAY_FIELDS`).
+No object identity or health conclusion follows. Both roles retired, the
+namespace and owned VM were removed, and the private guest/host archive
+SHA-256 was `c3bc00ba0b00fa470bebb7a72e49e3e88c3a04b02741448d949238023669485d`.
+
+The projected concrete class's existing v1 writer took precedence over the
+new inherited writer. Exercising that exact projected class instead of a
+test-only subclass reproduced the missing field (`82b6c08b76fa`). The
+successor puts the diagnostic before the original capture implementation
+in the method lookup order. The corrected packaged capture (5 checks,
+`8ab37b83c630`) and projection (2 checks, `0ec4c65e24e3`) passed. The
+unchanged independent verifier and runtime were not rebuilt or retested.
